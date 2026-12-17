@@ -52,7 +52,8 @@ jobs:
         shell: bash
         run: |
           cd "$PROJECT_DIR"
-          echo "===== ERRORS ====="; grep -E 'error:|FAILED|What went wrong' -A3 build.log | head -80 || true
+          echo "===== ERRORS ====="; grep -E 'error:|undefined (symbol|reference)|cannot find|No such file|What went wrong' -A2 build.log | grep -v '^\s*at ' | head -80 || true
+          echo "===== NDK USED ====="; grep -m1 'NDK version' build.log || true
       - uses: actions/upload-artifact@v4
         with:
           name: usw-android-apk
