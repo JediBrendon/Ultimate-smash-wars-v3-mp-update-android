@@ -1,0 +1,66 @@
+name: Build Android (APK)
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Unpack the project (lsw_android_1.zip + lsw_android_2.zip)
+        shell: bash
+        run: |
+          set -e
+          command -v unzip >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq unzip; }
+          dest="$RUNNER_TEMP/proj"; rm -rf "$dest"; mkdir -p "$dest"
+          zips=$(find . -name 'lsw_android*.zip' -not -path './.git/*' | sort)
+          [ -n "$zips" ] || zips=$(find . -name 'lsw_next.zip' -not -path './.git/*' | head -1)
+          [ -n "$zips" ] || { echo "::error::No lsw_android_1.zip / lsw_android_2.zip in the repo"; exit 1; }
+          for z in $zips; do echo "Unpacking $z"; unzip -q -o "$z" -d "$dest"; done
+          mk=$(find "$dest" -name Makefile.3ds | head -1)
+          [ -n "$mk" ] || { echo "::error::Makefile.3ds not found - upload both lsw_android zips"; exit 1; }
+          proj=$(dirname "$mk")
+          [ -f "$proj/android/build_android.sh" ] || { echo "::error::android/build_android.sh missing in the project"; exit 1; }
+          [ -d "$proj/gfx_hd" ] || echo "::warning::gfx_hd missing - lsw_android_2.zip not uploaded? The APK will use the low-res backdrops."
+          # an old duplicate backdrop: keep only the newer hbg8.png so the packer always picks the same image
+          if [ -f "$proj/gfx_hd/hbg8.png" ]; then rm -f "$proj/gfx_hd/hbg8.jpg"; fi
+          echo "PROJECT_DIR=$proj" >> "$GITHUB_ENV"
+          echo "::notice::Building $proj (build id $(cat "$proj/BUILD_ID.txt"))"
+      - name: Pack the game assets
+        shell: bash
+        run: |
+          set -e
+          cd "$PROJECT_DIR"
+          python -m pip install --quiet pillow numpy
+          [ -d gfx ] || tar xf gfx_pngs.tar
+          python tools/pack_assets.py
+          ls -la pc_assets/assets.pak
+      - name: Build the APK
+        shell: bash
+        run: |
+          cd "$PROJECT_DIR"
+          bash android/build_android.sh 2>&1 | tee build.log
+          exit ${PIPESTATUS[0]}
+      - name: Show compiler errors
+        if: failure()
+        shell: bash
+        run: |
+          cd "$PROJECT_DIR"
+          echo "===== ERRORS ====="; grep -E 'error:|FAILED|What went wrong' -A3 build.log | head -80 || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: usw-android-apk
+          path: ${{ env.PROJECT_DIR }}/out/UltimateSmashWars.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: usw-android-buildlog
+          path: ${{ env.PROJECT_DIR }}/build.log
+          if-no-files-found: ignore
